@@ -18,7 +18,9 @@ from PIL import Image, ImageDraw, ImageFont
 
 TEXT = "AISHA ALIYU"
 RED = (235, 47, 51)        # brand Scarlet Red #EB2F33
+COLORS = {"red": RED, "white": (255, 255, 255)}
 OPACITY_LIGHT = 0.14       # on light images (0 = invisible, 1 = solid)
+OPACITY_WHITE = 0.22       # on near-white images, where faint red disappears
 OPACITY_DARK = 0.14        # on dark images, where red shows less
 ANGLE = 30                 # degrees, text runs bottom-left to top-right
 FONTS = [
@@ -34,7 +36,7 @@ def font(size):
     raise SystemExit("No bold font found")
 
 
-def watermark(src, dst):
+def watermark(src, dst, color=None, size=0.85, opacity=None):
     img = Image.open(src)
     fmt = img.format
     base = img.convert("RGBA")
@@ -47,14 +49,22 @@ def watermark(src, dst):
     l, t, r, b = f.getbbox(TEXT)
     # Faint on light images; a bit stronger on dark ones so it still shows.
     brightness = sum(base.convert("L").resize((64, 64)).getdata()) / (64 * 64 * 255)
-    opacity = OPACITY_LIGHT if brightness > 0.5 else OPACITY_DARK
-    # Transparent pixels are red too, so resizing doesn't muddy the color.
-    text = Image.new("RGBA", (r - l + 20, b - t + 20), RED + (0,))
+    if opacity is not None:
+        pass
+    elif brightness > 0.92:
+        opacity = OPACITY_WHITE
+    elif brightness > 0.5:
+        opacity = OPACITY_LIGHT
+    else:
+        opacity = OPACITY_DARK
+    rgb = COLORS[color or "red"]
+    # Transparent pixels share the text color, so resizing doesn't muddy it.
+    text = Image.new("RGBA", (r - l + 20, b - t + 20), rgb + (0,))
     ImageDraw.Draw(text).text((10 - l, 10 - t), TEXT, font=f,
-                              fill=RED + (int(255 * opacity),))
-    text = text.rotate(angle, expand=True, resample=Image.BICUBIC, fillcolor=RED + (0,))
+                              fill=rgb + (int(255 * opacity),))
+    text = text.rotate(angle, expand=True, resample=Image.BICUBIC, fillcolor=rgb + (0,))
     # Scale it to fill most of the image without spilling off the edges.
-    scale = min(0.85 * w / text.width, 0.85 * h / text.height)
+    scale = min(size * w / text.width, size * h / text.height)
     text = text.resize((max(1, int(text.width * scale)), max(1, int(text.height * scale))),
                        Image.LANCZOS)
     layer = Image.new("RGBA", base.size, (0, 0, 0, 0))
@@ -68,6 +78,20 @@ def watermark(src, dst):
 
 
 MANIFEST = ".github/watermark/watermarked.txt"
+# Optional per-image settings, one per line:  path  color  size  opacity
+# e.g.  docs/images/landing-page.png  white  0.5  0.18
+OVERRIDES = ".github/watermark/overrides.txt"
+
+
+def overrides():
+    found = {}
+    if os.path.exists(OVERRIDES):
+        for line in open(OVERRIDES):
+            parts = line.split()
+            if len(parts) == 4 and not line.startswith("#"):
+                found[parts[0]] = dict(color=parts[1], size=float(parts[2]),
+                                       opacity=float(parts[3]))
+    return found
 EXTS = (".png", ".jpg", ".jpeg", ".webp")
 
 
@@ -83,9 +107,10 @@ def watermark_new():
     files = subprocess.run(["git", "ls-files", "-z"], capture_output=True,
                            text=True, check=True).stdout.split("\0")
     added = []
+    special = overrides()
     for f in files:
         if f.lower().endswith(EXTS) and os.path.exists(f) and fingerprint(f) not in done:
-            watermark(f, f)
+            watermark(f, f, **special.get(f, {}))
             added.append(f"{fingerprint(f)}  {f}")
             print("watermarked", f)
     if added:

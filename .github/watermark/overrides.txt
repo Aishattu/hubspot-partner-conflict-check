@@ -1,0 +1,2 @@
+# path  color  size  opacity
+docs/workflow.png  red  0.55  0.22
